@@ -1,0 +1,291 @@
+{
+  "id": "reviewRadarDigest",
+  "name": "Review Radar weekly note",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "id": "d6c7d21e-92f5-5848-9d20-1317837d9fe7",
+      "name": "Every Monday",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "e903495c-7615-52c9-a9f6-5deee777363d",
+      "name": "Run now",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select\n  count(*) as total,\n  coalesce(json_agg(c order by c.reviews desc) filter (where c.category is not null), '[]') as by_category,\n  (select coalesce(json_agg(u), '[]') from (\n     select category, rating, summary from reviews\n     where urgent and received_at > now() - interval '7 days'\n     order by received_at desc limit 10) u) as urgent\nfrom (\n  select category, count(*) as reviews, round(avg(rating), 1) as avg_rating,\n         sum(case when sentiment = 'negative' then 1 else 0 end) as negative\n  from reviews\n  where received_at > now() - interval '7 days'\n  group by category\n) c",
+        "options": {}
+      },
+      "id": "ca9081b0-4898-536a-95ca-110c93dfdf69",
+      "name": "Weekly numbers",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        220,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rrPostgres",
+          "name": "Review Radar DB"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const s = $input.first().json;\nconst total = (s.by_category || []).reduce((a, c) => a + Number(c.reviews), 0);\nconst prompt = 'You write a short weekly note for the customer care and product team of an online jewelry store. ' +\n  'Use only the numbers below, do not invent anything. Write 5 bullet points: the biggest problem, what changed, ' +\n  'the urgent cases, and one practical suggestion for the product or the product page.\\n\\n' +\n  'Reviews in the last 7 days: ' + total + '\\n' +\n  'By category: ' + JSON.stringify(s.by_category) + '\\n' +\n  'Urgent reviews: ' + JSON.stringify(s.urgent);\nconst lines = (s.by_category || []).map(c => `- ${c.category}: ${c.reviews} reviews, avg ${c.avg_rating} stars, ${c.negative} negative`);\nconst plain = `Reviews in the last 7 days: ${total}\\n` + lines.join('\\n') + `\\nUrgent: ${(s.urgent || []).length}`;\nreturn [{ json: { total, prompt, plain } }];"
+      },
+      "id": "13d0f31b-03ad-5a02-9b09-fea30328ef2c",
+      "name": "Build note",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "606fae1c-ebab-4f5c-b722-d90de78053c3",
+              "leftValue": "={{ $env.LLM_MODE }}",
+              "rightValue": "gemini",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "6b8f89fa-6909-5880-878c-42020b42ad9e",
+      "name": "Use Gemini?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com' }}/v1beta/models/{{ $env.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}:generateContent",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-goog-api-key",
+              "value": "={{ $env.GEMINI_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents: [{ parts: [{ text: $json.prompt }] }], generationConfig: { temperature: 0.3 } }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "c361fe51-1146-5ee6-9f73-1def39371306",
+      "name": "Write with Gemini",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "const prev = $('Build note').first().json;\nconst text = $input.first().json.candidates[0].content.parts[0].text;\nreturn [{ json: { total: prev.total, text } }];"
+      },
+      "id": "03e8589f-2827-5394-8843-b9293ed43ab7",
+      "name": "Read note",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const prev = $input.first().json;\nreturn [{ json: { total: prev.total, text: prev.plain } }];"
+      },
+      "id": "f27e2566-ad39-539e-9be8-ac411d0f5d9e",
+      "name": "Plain note",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "insert into digests (period_days, review_count, text) values (7, $1, $2) returning id",
+        "options": {
+          "queryReplacement": "={{ [$json.total, $json.text] }}"
+        }
+      },
+      "id": "d44f3605-a633-559e-97fe-5377e8b8f7f9",
+      "name": "Save note",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1320,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rrPostgres",
+          "name": "Review Radar DB"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every Monday": {
+      "main": [
+        [
+          {
+            "node": "Weekly numbers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run now": {
+      "main": [
+        [
+          {
+            "node": "Weekly numbers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly numbers": {
+      "main": [
+        [
+          {
+            "node": "Build note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build note": {
+      "main": [
+        [
+          {
+            "node": "Use Gemini?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Use Gemini?": {
+      "main": [
+        [
+          {
+            "node": "Write with Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Plain note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write with Gemini": {
+      "main": [
+        [
+          {
+            "node": "Read note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read note": {
+      "main": [
+        [
+          {
+            "node": "Save note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plain note": {
+      "main": [
+        [
+          {
+            "node": "Save note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

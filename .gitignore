@@ -1,0 +1,7 @@
+.env
+data/*.jsonl
+data/*.json.gz
+data/labels.csv
+__pycache__/
+.pytest_cache/
+.venv/

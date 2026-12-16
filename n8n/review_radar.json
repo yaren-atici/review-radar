@@ -1,0 +1,391 @@
+{
+  "id": "reviewRadarMain",
+  "name": "Review Radar",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "review",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "ec3a5a49-0242-5fae-8301-faa541b34ed8",
+      "name": "New review",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "2c1f6f1e-9a43-4d7e-8b51-review0radar"
+    },
+    {
+      "parameters": {
+        "jsCode": "const allowed = [\"size_fit\", \"quality_defect\", \"tarnish_color\", \"skin_reaction\", \"not_as_described\", \"shipping_packaging\", \"price_value\", \"praise\", \"other\"];\nconst out = [];\nfor (const item of $input.all()) {\n  const r = typeof item.json.body === 'object' ? item.json.body : item.json;\n  const body = String(r.body || '').trim();\n  const rating = Number(r.rating);\n  if (!body || !(rating >= 1 && rating <= 5)) {\n    throw new Error('review needs a body and a rating from 1 to 5');\n  }\n  const review = {\n    review_id: String(r.review_id || Date.now()),\n    product_id: r.product_id || null,\n    rating,\n    title: String(r.title || '').trim(),\n    body: body.slice(0, 2000),\n    reviewed_at: r.reviewed_at || null,\n  };\n  const prompt = \"You sort customer reviews for an online jewelry store so the customer care team knows what to do first.\\n\\nPick exactly one category, based on the main reason for the rating:\\n- size_fit: the size does not suit the person: ring size, chain length, too tight or too loose, too big for a child. If the size is not what the listing said, use not_as_described\\n- quality_defect: the item stopped working or got damaged: it broke, bent, snapped, a stone or a back fell off, the clasp opens by itself. Also flimsy or badly made parts that fail in use\\n- tarnish_color: tarnish, color fading, plating peeling off\\n- skin_reaction: green skin, rash, itching or any allergy\\n- not_as_described: nothing broke, but it was wrong from the moment it arrived: looks different from the photos, much bigger or smaller than expected, plastic instead of metal, not real gold or silver\\n- shipping_packaging: late delivery, damaged box, missing item\\n- price_value: the main point is about price or value for money\\n- praise: happy customer. Use praise also when a small issue is mentioned but the customer is still clearly happy\\n- other: none of the above\\n\\nsentiment is positive, neutral or negative.\\nurgent is true only when a person needs to act today: a skin reaction, an item that broke in the first days, a possible fake or wrong metal, or a customer who is very angry and wants their money back. Otherwise false. When urgent is false, urgent_reason is an empty string.\\nsummary is one short sentence in English.\\nreply_draft is a short and kind reply from the store (2 or 3 sentences, signed \\\"Customer Care\\\"). Do not promise a refund or a discount, offer to help by email instead. For praise just say thank you.\\n\\nReview:\\nRating: {{rating}}/5\\nTitle: {{title}}\\nText: {{body}}\\n\"\n    .replace('{{rating}}', review.rating)\n    .replace('{{title}}', review.title)\n    .replace('{{body}}', review.body);\n  out.push({ json: { ...review, prompt, categories: allowed } });\n}\nreturn out;"
+      },
+      "id": "6f163c3e-c94d-5d97-aa93-f6eb69a58839",
+      "name": "Clean review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "675a1707-bbbb-468d-9cf5-860b6b8673e9",
+              "leftValue": "={{ $env.LLM_MODE }}",
+              "rightValue": "gemini",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "6b8f89fa-6909-5880-878c-42020b42ad9e",
+      "name": "Use Gemini?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com' }}/v1beta/models/{{ $env.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}:generateContent",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-goog-api-key",
+              "value": "={{ $env.GEMINI_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  contents: [{ parts: [{ text: $json.prompt }] }],\n  generationConfig: {\n    temperature: 0.1,\n    responseMimeType: \"application/json\",\n    responseSchema: {\n      type: \"OBJECT\",\n      properties: {\n        category: { type: \"STRING\", enum: $json.categories },\n        sentiment: { type: \"STRING\", enum: [\"positive\", \"neutral\", \"negative\"] },\n        urgent: { type: \"BOOLEAN\" },\n        urgent_reason: { type: \"STRING\" },\n        summary: { type: \"STRING\" },\n        reply_draft: { type: \"STRING\" }\n      },\n      required: [\"category\", \"sentiment\", \"urgent\", \"urgent_reason\", \"summary\", \"reply_draft\"]\n    }\n  }\n}) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "0bc212c8-0502-50e5-a82b-5eb5ea628aaf",
+      "name": "Ask Gemini",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const reviews = $('Clean review').all();\nreturn $input.all().map((item, i) => {\n  const review = reviews[i].json;\n  let answer;\n  try {\n    answer = JSON.parse(item.json.candidates[0].content.parts[0].text);\n  } catch (e) {\n    throw new Error('could not read the Gemini answer for review ' + review.review_id);\n  }\n  const category = review.categories.includes(answer.category) ? answer.category : 'other';\n  return { json: {\n    ...review,\n    category,\n    sentiment: answer.sentiment,\n    urgent: answer.urgent === true,\n    urgent_reason: answer.urgent ? answer.urgent_reason : '',\n    summary: answer.summary,\n    reply_draft: answer.reply_draft,\n    classified_by: ($env.GEMINI_MODEL || 'gemini') + ' prompt v3',\n  } };\n});"
+      },
+      "id": "c08ed265-ac88-514e-b45b-63619359aff9",
+      "name": "Read Gemini answer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const rules = [\n  ['skin_reaction', /green|rash|allerg|itch|irritat|nickel|burn/],\n  ['quality_defect', /broke|broken|fell (off|out)|snapped|clasp|bent|missing stone|came apart|fall out/],\n  ['tarnish_color', /tarnish|faded|fade|discolor|turned (black|dark)|rust|peel/],\n  ['size_fit', /too (small|big|large|tight|loose)|size|fit/],\n  ['not_as_described', /not as (pictured|described)|smaller than|looks cheap|picture|fake|different/],\n  ['shipping_packaging', /shipping|arrived|package|packaging|delivery|late/],\n  ['price_value', /price|worth|money|value/],\n];\nconst replies = {\n  praise: 'Thank you so much for your kind words! We are happy you love it.',\n  other: 'Thank you for your review. If there is anything we can help with, please write to us.',\n};\nconst cleaned = $('Clean review').all();\nreturn $input.all().map((item, i) => {\n  // when Gemini is down this node gets the error instead of the review\n  const geminiFailed = Boolean(item.json.error) || !item.json.review_id;\n  const r = item.json.review_id ? item.json : cleaned[i].json;\n  const text = (r.title + ' ' + r.body).toLowerCase();\n  let category = null;\n  for (const [name, re] of rules) {\n    if (re.test(text)) { category = name; break; }\n  }\n  if (!category) category = r.rating >= 4 ? 'praise' : 'other';\n  const sentiment = category === 'praise' || r.rating >= 4 ? 'positive' : r.rating === 3 ? 'neutral' : 'negative';\n  const urgent = category === 'skin_reaction' || (category === 'quality_defect' && r.rating <= 2);\n  return { json: {\n    ...r,\n    category,\n    sentiment,\n    urgent,\n    urgent_reason: urgent ? 'keyword rule: ' + category : '',\n    summary: r.title,\n    reply_draft: (replies[category] || 'We are sorry to hear this. Please email us your order number and we will help.') + ' Customer Care',\n    classified_by: geminiFailed ? 'keyword rules (gemini failed)' : 'keyword rules',\n  } };\n});"
+      },
+      "id": "f3722f75-2c17-5781-b4b6-5a9d437e3f34",
+      "name": "Keyword rules",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(item => {\n  const r = item.json;\n  return { json: {\n    review_id: r.review_id,\n    product_id: r.product_id,\n    rating: r.rating,\n    title: r.title,\n    body: r.body,\n    reviewed_at: r.reviewed_at,\n    category: r.category,\n    sentiment: r.sentiment,\n    urgent: r.urgent,\n    urgent_reason: r.urgent_reason,\n    summary: r.summary,\n    reply_draft: r.reply_draft,\n    classified_by: r.classified_by,\n  } };\n});"
+      },
+      "id": "fbe4c001-36d3-5bb6-bad0-0f42088a3fcb",
+      "name": "Pick columns",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "schema": {
+          "__rl": true,
+          "mode": "list",
+          "value": "public"
+        },
+        "table": {
+          "__rl": true,
+          "mode": "list",
+          "value": "reviews"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "review_id"
+          ],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "fddde768-6653-57e4-b466-fa69ed70c3ce",
+      "name": "Save review",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1340,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rrPostgres",
+          "name": "Review Radar DB"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "69e189b1-512a-41ce-9b5e-dc6921e3f308",
+              "leftValue": "={{ $('Pick columns').item.json.urgent }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "44b162f4-18e8-5998-92ae-291870d612a8",
+      "name": "Is it urgent?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1560,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "insert into alerts (review_id, reason) values ($1, $2) returning id",
+        "options": {
+          "queryReplacement": "={{ [$('Pick columns').item.json.review_id, $('Pick columns').item.json.urgent_reason] }}"
+        }
+      },
+      "id": "e917b2d2-6b5a-5318-92c6-fcbbba71151d",
+      "name": "Add alert",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1780,
+        200
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "rrPostgres",
+          "name": "Review Radar DB"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ review_id: $('Pick columns').item.json.review_id, category: $('Pick columns').item.json.category, sentiment: $('Pick columns').item.json.sentiment, urgent: $('Pick columns').item.json.urgent, reply_draft: $('Pick columns').item.json.reply_draft }) }}",
+        "options": {}
+      },
+      "id": "aecdf869-4f71-5af2-9dc0-108ec951f7dd",
+      "name": "Answer",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2000,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "New review": {
+      "main": [
+        [
+          {
+            "node": "Clean review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean review": {
+      "main": [
+        [
+          {
+            "node": "Use Gemini?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Use Gemini?": {
+      "main": [
+        [
+          {
+            "node": "Ask Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Keyword rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Gemini": {
+      "main": [
+        [
+          {
+            "node": "Read Gemini answer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Keyword rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Gemini answer": {
+      "main": [
+        [
+          {
+            "node": "Pick columns",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keyword rules": {
+      "main": [
+        [
+          {
+            "node": "Pick columns",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick columns": {
+      "main": [
+        [
+          {
+            "node": "Save review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save review": {
+      "main": [
+        [
+          {
+            "node": "Is it urgent?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is it urgent?": {
+      "main": [
+        [
+          {
+            "node": "Add alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add alert": {
+      "main": [
+        [
+          {
+            "node": "Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
