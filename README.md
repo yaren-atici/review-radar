@@ -71,41 +71,6 @@ What I take from this: the remaining mistakes are mostly reviews that fit two ca
 - **Gemini sometimes answered "503 Service unavailable"** when the free model was busy, and even 3 retries were not enough, so those reviews were lost. Now the node retries 5 times, and if it still fails the review goes to the keyword rules instead. It is saved as `keyword rules (gemini failed)`, so nothing is lost and I can see how often it happens.
 - **The free Gemini tier allows only a few requests per minute**, so the replay script waits between reviews and saves any failed ones to `data/failed.jsonl` to send again.
 
-## Run it
-
-You need Docker Desktop and Python 3.
-
-```bash
-cp .env.example .env            # set the two passwords, letters and numbers only
-docker compose up -d
-```
-
-Open http://localhost:5678 and create the local n8n account. The workflows are already imported and published.
-
-Send reviews to the webhook like a live shop would:
-
-```bash
-pip install -r requirements.txt
-python scripts/prepare_data.py path/to/reviews_Clothing_Shoes_and_Jewelry_5.json.gz
-python scripts/replay.py --limit 50
-python scripts/evaluate.py
-```
-
-To use Gemini, create a free API key in Google AI Studio, put it in `.env`, set `LLM_MODE=gemini` and run `docker compose up -d` again. The key stays in `.env`, which is not committed. Note that on the free tier Google may use the requests to improve its products, so only send public or test data.
-
-To use the MCP server with Claude Desktop, add this to its config:
-
-```json
-{
-  "mcpServers": {
-    "review-radar": {
-      "command": "python",
-      "args": ["C:/path/to/review-radar/mcp_server/server.py"]
-    }
-  }
-}
-```
-
 ## Files
 
 ```
