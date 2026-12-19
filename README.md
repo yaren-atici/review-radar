@@ -1,5 +1,7 @@
 # Review Radar
 
+[![tests](https://github.com/yaren-atici/review-radar/actions/workflows/ci.yml/badge.svg)](https://github.com/yaren-atici/review-radar/actions/workflows/ci.yml)
+
 An automation that reads customer reviews for an online jewelry store as they come in, sorts them, flags the ones someone should look at today and drafts a reply. Once a week it writes a short note for the team about what customers complained about.
 
 I built it to practise the kind of work an AI automation role does: take a loose business problem, turn it into a workflow, test what the AI gives back and fix it when it breaks.
